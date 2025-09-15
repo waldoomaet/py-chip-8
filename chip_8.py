@@ -1,4 +1,3 @@
-from graphics import Graphics
 from pathlib import Path
 from threading import Thread
 from time import sleep
@@ -52,13 +51,18 @@ class Chip8:
     # variable registers, v0-vf
     v_regs = [0] * 16
 
-    def __init__(self):
+    def __init__(self, graphics):
         self.set_chars()
-        self.graphics = Graphics()
-        self.timer = Thread(target=self.ticker)
-        self.beep = Thread(target=self.beeper)
+
+        self.clean = graphics["clean"]
+        self.set_pixel = graphics["set_pixel"]
+        self.get_pixel = graphics["get_pixel"]
+
         mixer.init()
         self.plays=mixer.Sound("beep-01a.wav")
+
+        self.timer = Thread(target=self.ticker)
+        self.beep = Thread(target=self.beeper)
         self.timer.start()
         self.beep.start()
 
@@ -117,15 +121,15 @@ class Chip8:
     def draw_sprite(self, x, y, sprite):
         for shift in range(8):
             sprite_bit = ((sprite << shift) & 0x80) >> 7
-            value = self.graphics.get_pixel(x + shift, y)
-            self.graphics.set_pixel(x + shift, y, value ^ sprite_bit)
+            value = self.get_pixel(x + shift, y)
+            self.set_pixel(x + shift, y, value ^ sprite_bit)
 
     def decode_and_execute(self, inst: int):
-        print(f"Executing {hex(inst)}")
+        print(f"{hex(self.pc)}: {hex(inst)}")
         n1, n2, n3, n4 = nibbles(inst)
         # clean screen (00E0)
         if inst == 0x00E0:
-            self.graphics.clean()
+            self.clean()
         # call return
         elif inst == 0x00EE:
             self.pc = self.stack.pop()
@@ -154,7 +158,8 @@ class Chip8:
         # add (7XNN)
         elif n1 == 0x7:
             self.v_regs[n2] += inst & 0x00ff
-            self.v_regs[n2] %= 255
+            self.v_regs[n2] &= 0xff
+            self.v_regs[n2] %= 0x100
         # set (8XY0)
         elif n1 == 0x8 and n4 == 0:
             self.v_regs[n2] = self.v_regs[n3]
@@ -171,7 +176,7 @@ class Chip8:
         elif n1 == 0x8 and n4 == 4:
             addition = self.v_regs[n2] + self.v_regs[n3]
             # limit to 8bits
-            self.v_regs[n2] = addition % 255
+            self.v_regs[n2] &= 0xff
             if addition > 255:
                 self.v_regs[0xf] = 1
             else:
@@ -185,7 +190,7 @@ class Chip8:
                 # subtraction should yield a negative number here
                 self.v_regs[0xf] = 0
                 diff = self.v_regs[n2] - self.v_regs[n3]
-                self.v_regs[n2] = 255 + diff
+                self.v_regs[n2] = 256 + diff
         # subtract 2 (8XY7)
         elif n1 == 0x8 and n4 == 7:
             if self.v_regs[n3] >= self.v_regs[n2]:
@@ -195,16 +200,18 @@ class Chip8:
                 # subtraction should yield a negative number here
                 self.v_regs[0xf] = 0
                 diff = self.v_regs[n3] - self.v_regs[n2]
-                self.v_regs[n2] = 255 + diff
+                self.v_regs[n2] = 256 + diff
         # shift right (8XY6)
         elif n1 == 0x8 and n4 == 6:
             bit = self.v_regs[n2] & 0b1
             self.v_regs[n2] >>= 1
+            self.v_regs[n2] &= 0xff
             self.v_regs[0xf] = bit
         # shift left (8XYE)
         elif n1 == 0x8 and n4 == 0xe:
             bit = (self.v_regs[n2] & 0x80) >> 7
             self.v_regs[n2] <<= 1
+            self.v_regs[n2] &= 0xff
             self.v_regs[0xf] = bit
         # cond. jump 4 (9XY0)
         elif n1 == 0x9:
@@ -219,7 +226,7 @@ class Chip8:
         # random (CXNN)
         elif n1 == 0xC:
             from random import randint
-            self.v_regs[n2] = randint(0, 255) & (inst & 0x00ff)
+            self.v_regs[n2] = randint(0, 255) & (inst & 0xff)
         # display (DXYN)
         elif n1 == 0xD:
             x = self.v_regs[n2] % 64
@@ -243,6 +250,7 @@ class Chip8:
             self.i_reg += self.v_regs[n2]
             if self.i_reg > 0xfff:
                 self.v_regs[0xf] = 1
+            self.i_reg &= 0xfff
         elif n1 == 0xF and n4 == 0xa:
             while True:
                 pressed = keyboard.read_key()
@@ -269,9 +277,3 @@ class Chip8:
             else:
                 for i in range(16):
                     self.v_regs[i] = self.ram[self.i_reg + i]
-
-
-if __name__ == "__main__":
-    core = Chip8()
-    core.load(Path("roms/3-corax+.ch8"))
-    core.start()
